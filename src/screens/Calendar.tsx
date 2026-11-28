@@ -51,24 +51,17 @@ export default function Calendar() {
   const [justMe, setJustMe] = useState(false);
   const [adding, setAdding] = useState(false);
   const [open, setOpen] = useState<CalEvent | null>(null);
-  const [slide, setSlide] = useState<'l' | 'r' | null>(null);
   // Swipe left/right to move a week (the strip and the grid) or a day (the day card).
   const moveWeek = (n: number) => {
     setWeekStart((w) => addDays(w, 7 * n));
     setSel((k) => dayKey(addDays(fromKey(k), 7 * n)));
-    setSlide(n > 0 ? 'l' : 'r');
   };
   const moveDay = (n: number) => {
     const next = addDays(fromKey(sel), n);
     setSel(dayKey(next));
     const ws = mondayOf(next);
-    if (+ws !== +weekStart) {
-      setWeekStart(ws);
-      setSlide(n > 0 ? 'l' : 'r');
-    }
+    if (+ws !== +weekStart) setWeekStart(ws);
   };
-  const weekSwipe = useSwipe(() => moveWeek(1), () => moveWeek(-1));
-  const daySwipe = useSwipe(() => moveDay(1), () => moveDay(-1));
 
   const days = Array.from({ length: 7 }, (_, i) => addDays(weekStart, i));
   const keys = days.map(dayKey);
@@ -79,11 +72,49 @@ export default function Calendar() {
   const eventsOn = (k: string) => events.filter((e) => e.days.includes(k));
   const cardsOn = (k: string) => cards.filter((c) => dayKey(new Date(c.due!)) === k);
 
-  const selEvents = eventsOn(sel);
-  const selCards = cardsOn(sel);
-  const out = s.members.filter((p) => selEvents.some((e) => e.personId === p.id && outForDinner(e)));
-  const home = s.members.filter((p) => !out.includes(p));
-  const selDate = fromKey(sel);
+  const outOn = (k: string) => s.members.filter((p) => eventsOn(k).some((e) => e.personId === p.id && outForDinner(e)));
+  const homeOn = (k: string) => s.members.filter((p) => !outOn(k).includes(p));
+  const weekDays = (ws: Date) => Array.from({ length: 7 }, (_, i) => addDays(ws, i));
+  const dayBody = (dk: string) => (
+    <>
+        <div className="between">
+          <b className="display" style={{ fontSize: 20 }}>{fromKey(dk).toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'short' })}</b>
+          {dk === dayKey(today) && <span className="tag" style={{ color: 'var(--accent)', fontSize: 11 }}>Today</span>}
+        </div>
+        {!justMe && (
+          <div className="col" style={{ gap: 6 }}>
+            <span className="tag" style={{ color: 'var(--green)', fontSize: 11 }}>Home for dinner</span>
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              {homeOn(dk).map((p) => <Avatar key={p.id} person={p} size={30} />)}
+              {outOn(dk).length > 0 && <span className="muted" style={{ marginLeft: 4 }}>Out: {outOn(dk).map((p) => p.name).join(', ')}</span>}
+            </div>
+          </div>
+        )}
+        <div style={{ height: 1, background: 'var(--chip)' }} />
+        {eventsOn(dk).length === 0 && cardsOn(dk).length === 0 && <span className="muted">Nothing on. Tap Add, or just say it in a chat: "I'm at Matt's Friday".</span>}
+        {eventsOn(dk).map((e) => {
+          const k = KIND[e.kind];
+          return (
+            <button key={e.id} onClick={() => setOpen(e)} className="row" style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', gap: 10 }}>
+              <Avatar person={s.person(e.personId)} size={32} />
+              <span className="col grow" style={{ gap: 1 }}>
+                <b style={{ fontSize: 15 }}>{s.person(e.personId).name}: {e.title}</b>
+                <span style={{ fontSize: 12, color: k.color }}>{k.label} · {timeLabel(e)}</span>
+              </span>
+            </button>
+          );
+        })}
+        {cardsOn(dk).map((c) => (
+          <button key={c.id} onClick={() => nav(c.chatId ? `/chat/${c.chatId}` : `/card/${c.id}`)} className="row" style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', gap: 10 }}>
+            <span style={{ width: 32, height: 32, borderRadius: 16, background: '#2a1a12', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={c.kind === 'run' ? 'bag' : 'job'} size={16} /></span>
+            <span className="col grow" style={{ gap: 1 }}>
+              <b style={{ fontSize: 15 }}>{c.kind === 'run' ? `${c.stops.filter((x) => x.approved).map((x) => x.shop).join(' + ')} run closes` : c.kind === 'job' ? c.title : 'Dinner'}</b>
+              <span className="muted" style={{ fontSize: 12 }}>{clock(c.due!)} · {c.createdBy === s.me.id ? 'You' : s.person(c.createdBy).name}</span>
+            </span>
+          </button>
+        ))}
+    </>
+  );
 
   const exportWeek = () => {
     const items = keys.flatMap((k) => [
@@ -104,21 +135,26 @@ export default function Calendar() {
 
       <div className="row" style={{ gap: 4 }}>
         <button className="icon-btn" aria-label="Previous week" style={{ width: 32, height: 64, borderRadius: 12 }} onClick={() => moveWeek(-1)}><Icon name="back" size={16} stroke={2.5} /></button>
-        <div key={`strip-${dayKey(weekStart)}`} {...weekSwipe} className={slide ? `slide-${slide}` : ''} style={{ flex: 1, display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4, touchAction: 'pan-y' }}>
-          {days.map((d, i) => {
-            const k = keys[i];
-            const isSel = k === sel;
-            const isToday = k === dayKey(today);
-            const busy = eventsOn(k).length + cardsOn(k).length;
-            return (
-              <button key={k} onClick={() => setSel(k)} aria-pressed={isSel} style={{ minHeight: 64, borderRadius: 14, border: isToday && !isSel ? '1px solid var(--accent)' : 'none', background: isSel ? 'var(--accent)' : 'var(--surface-2)', color: isSel ? 'var(--accent-ink)' : 'var(--text)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, padding: 0 }}>
-                <span style={{ fontSize: 11, fontWeight: 600 }}>{d.toLocaleDateString('en-AU', { weekday: 'narrow' })}</span>
-                <b style={{ fontSize: 17 }}>{d.getDate()}</b>
-                <span style={{ width: 5, height: 5, borderRadius: 3, background: busy ? (isSel ? 'var(--accent-ink)' : 'var(--accent)') : 'transparent' }} />
-              </button>
-            );
-          })}
-        </div>
+        <Pager style={{ flex: 1 }} onChange={moveWeek} render={(o) => {
+          const ws = addDays(weekStart, 7 * o);
+          return (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(7, minmax(0, 1fr))', gap: 4 }}>
+          {weekDays(ws).map((d) => {
+                const k = dayKey(d);
+                const isSel = k === sel;
+                const isToday = k === dayKey(today);
+                const busy = eventsOn(k).length + cardsOn(k).length;
+                return (
+                  <button key={k} onClick={() => setSel(k)} aria-pressed={isSel} style={{ minHeight: 64, borderRadius: 14, border: isToday && !isSel ? '1px solid var(--accent)' : 'none', background: isSel ? 'var(--accent)' : 'var(--surface-2)', color: isSel ? 'var(--accent-ink)' : 'var(--text)', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 3, padding: 0 }}>
+                    <span style={{ fontSize: 11, fontWeight: 600 }}>{d.toLocaleDateString('en-AU', { weekday: 'narrow' })}</span>
+                    <b style={{ fontSize: 17 }}>{d.getDate()}</b>
+                    <span style={{ width: 5, height: 5, borderRadius: 3, background: busy ? (isSel ? 'var(--accent-ink)' : 'var(--accent)') : 'transparent' }} />
+                  </button>
+                );
+              })}
+            </div>
+          );
+        }} />
         <button className="icon-btn" aria-label="Next week" style={{ width: 32, height: 64, borderRadius: 12 }} onClick={() => moveWeek(1)}><Icon name="chevron" size={16} stroke={2.5} /></button>
       </div>
 
@@ -127,55 +163,26 @@ export default function Calendar() {
         <button className={`pill ${justMe ? 'on' : ''}`} onClick={() => setJustMe(true)}>Just me</button>
       </div>
 
-      <div className="card" {...daySwipe} style={{ touchAction: 'pan-y' }}>
-        <div className="between">
-          <b className="display" style={{ fontSize: 20 }}>{selDate.toLocaleDateString('en-AU', { weekday: 'long', day: 'numeric', month: 'short' })}</b>
-          {sel === dayKey(today) && <span className="tag" style={{ color: 'var(--accent)', fontSize: 11 }}>Today</span>}
-        </div>
-        {!justMe && (
-          <div className="col" style={{ gap: 6 }}>
-            <span className="tag" style={{ color: 'var(--green)', fontSize: 11 }}>Home for dinner</span>
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              {home.map((p) => <Avatar key={p.id} person={p} size={30} />)}
-              {out.length > 0 && <span className="muted" style={{ marginLeft: 4 }}>Out: {out.map((p) => p.name).join(', ')}</span>}
-            </div>
-          </div>
-        )}
-        <div style={{ height: 1, background: 'var(--chip)' }} />
-        {selEvents.length === 0 && selCards.length === 0 && <span className="muted">Nothing on. Tap Add, or just say it in a chat: "I'm at Matt's Friday".</span>}
-        {selEvents.map((e) => {
-          const k = KIND[e.kind];
-          return (
-            <button key={e.id} onClick={() => setOpen(e)} className="row" style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', gap: 10 }}>
-              <Avatar person={s.person(e.personId)} size={32} />
-              <span className="col grow" style={{ gap: 1 }}>
-                <b style={{ fontSize: 15 }}>{s.person(e.personId).name}: {e.title}</b>
-                <span style={{ fontSize: 12, color: k.color }}>{k.label} · {timeLabel(e)}</span>
-              </span>
-            </button>
-          );
-        })}
-        {selCards.map((c) => (
-          <button key={c.id} onClick={() => nav(c.chatId ? `/chat/${c.chatId}` : `/card/${c.id}`)} className="row" style={{ background: 'none', border: 'none', padding: 0, textAlign: 'left', gap: 10 }}>
-            <span style={{ width: 32, height: 32, borderRadius: 16, background: '#2a1a12', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name={c.kind === 'run' ? 'bag' : 'job'} size={16} /></span>
-            <span className="col grow" style={{ gap: 1 }}>
-              <b style={{ fontSize: 15 }}>{c.kind === 'run' ? `${c.stops.filter((x) => x.approved).map((x) => x.shop).join(' + ')} run closes` : c.kind === 'job' ? c.title : 'Dinner'}</b>
-              <span className="muted" style={{ fontSize: 12 }}>{clock(c.due!)} · {c.createdBy === s.me.id ? 'You' : s.person(c.createdBy).name}</span>
-            </span>
-          </button>
-        ))}
-      </div>
+      <Pager onChange={moveDay} render={(o) => {
+        const dk = dayKey(addDays(fromKey(sel), o));
+        return <div className="card" style={{ margin: '0 2px' }}>{dayBody(dk)}</div>;
+      }} />
 
       <div className="between"><div className="label">{+weekStart === +mondayOf(today) ? 'This week' : `Week of ${weekStart.toLocaleDateString('en-AU', { day: 'numeric', month: 'short' })}`}</div><span className="muted" style={{ fontSize: 11 }}>Swipe for other weeks</span></div>
-      <div key={`grid-${dayKey(weekStart)}`} {...weekSwipe} className={slide ? `slide-${slide}` : ''} style={{ display: 'grid', gridTemplateColumns: '36px repeat(7, minmax(0, 1fr))', gap: '6px 3px', alignItems: 'center', touchAction: 'pan-y' }}>
-        <span />
-        {days.map((d, i) => (
-          <span key={keys[i]} style={{ fontSize: 10, textAlign: 'center', color: keys[i] === sel ? 'var(--accent)' : 'var(--muted)', fontWeight: 700 }}>{d.toLocaleDateString('en-AU', { weekday: 'narrow' })}</span>
-        ))}
-        {people.map((p) => (
-          <PersonRow key={p.id} id={p.id} keys={keys} events={events.filter((e) => e.personId === p.id)} onPick={(k) => setSel(k)} />
-        ))}
-      </div>
+      <Pager onChange={moveWeek} render={(o) => {
+        const wk = weekDays(addDays(weekStart, 7 * o)).map(dayKey);
+        return (
+          <div style={{ display: 'grid', gridTemplateColumns: '36px repeat(7, minmax(0, 1fr))', gap: '6px 3px', alignItems: 'center' }}>
+            <span />
+            {wk.map((k) => (
+              <span key={k} style={{ fontSize: 10, textAlign: 'center', color: k === sel ? 'var(--accent)' : 'var(--muted)', fontWeight: 700 }}>{fromKey(k).toLocaleDateString('en-AU', { weekday: 'narrow' })}</span>
+            ))}
+            {people.map((p) => (
+              <PersonRow key={p.id} id={p.id} keys={wk} events={events.filter((e) => e.personId === p.id)} onPick={(k) => setSel(k)} />
+            ))}
+          </div>
+        );
+      }} />
 
       <button className="btn ghost" onClick={exportWeek}>Add this week to my phone's calendar</button>
       <span className="muted" style={{ marginTop: -8 }}>Adds a copy to Apple or Google Calendar. Later changes in Shout won't update that copy.</span>
@@ -269,24 +276,62 @@ function AddEvent({ defaultDay, onClose, onSaved }: { defaultDay: string; onClos
   );
 }
 
-/** Left/right swipe with a finger (ignores mostly-vertical scrolls). */
-function useSwipe(onLeft: () => void, onRight: () => void) {
-  const start = useRef<{ x: number; y: number } | null>(null);
-  return {
-    onTouchStart: (e: React.TouchEvent) => {
-      const t = e.touches[0];
-      start.current = { x: t.clientX, y: t.clientY };
-    },
-    onTouchEnd: (e: React.TouchEvent) => {
-      const s0 = start.current;
-      start.current = null;
-      if (!s0) return;
-      const t = e.changedTouches[0];
-      const dx = t.clientX - s0.x;
-      const dy = t.clientY - s0.y;
-      if (Math.abs(dx) < 45 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
-      if (dx < 0) onLeft();
-      else onRight();
-    },
+/** Live swipe: the content follows your finger with the neighbours (-1 and +1) alongside,
+ *  then settles on the next one if you've dragged far enough, or springs back. */
+function Pager({ render, onChange, style }: { render: (offset: number) => React.ReactNode; onChange: (n: number) => void; style?: React.CSSProperties }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [dx, setDx] = useState(0);
+  const [anim, setAnim] = useState(false);
+  const t = useRef<{ x: number; y: number; at: number; dir: 'h' | 'v' | null } | null>(null);
+  const settling = useRef(false);
+
+  const finish = (n: number) => {
+    const w = box.current?.offsetWidth ?? 300;
+    settling.current = true;
+    setAnim(true);
+    setDx(n === 0 ? 0 : -n * w);
+    setTimeout(() => {
+      if (n) onChange(n);
+      setAnim(false);
+      setDx(0);
+      settling.current = false;
+    }, 240);
   };
+
+  return (
+    <div
+      ref={box}
+      style={{ overflow: 'hidden', touchAction: 'pan-y', ...style }}
+      onTouchStart={(e) => {
+        if (settling.current) return;
+        const p = e.touches[0];
+        t.current = { x: p.clientX, y: p.clientY, at: Date.now(), dir: null };
+        setAnim(false);
+      }}
+      onTouchMove={(e) => {
+        const s0 = t.current;
+        if (!s0) return;
+        const p = e.touches[0];
+        const mx = p.clientX - s0.x;
+        const my = p.clientY - s0.y;
+        if (!s0.dir && (Math.abs(mx) > 6 || Math.abs(my) > 6)) s0.dir = Math.abs(mx) > Math.abs(my) ? 'h' : 'v';
+        if (s0.dir === 'h') setDx(mx);
+      }}
+      onTouchEnd={() => {
+        const s0 = t.current;
+        t.current = null;
+        if (!s0 || s0.dir !== 'h') return;
+        const w = box.current?.offsetWidth ?? 300;
+        const speed = Math.abs(dx) / Math.max(1, Date.now() - s0.at);
+        if (Math.abs(dx) > w * 0.22 || (speed > 0.5 && Math.abs(dx) > 30)) finish(dx < 0 ? 1 : -1);
+        else finish(0);
+      }}
+    >
+      <div style={{ display: 'flex', width: '300%', transform: `translateX(calc(-33.3333% + ${dx}px))`, transition: anim ? 'transform 0.24s ease-out' : 'none' }}>
+        {[-1, 0, 1].map((o) => (
+          <div key={o} style={{ width: '33.3333%', flexShrink: 0, minWidth: 0 }}>{render(o)}</div>
+        ))}
+      </div>
+    </div>
+  );
 }
