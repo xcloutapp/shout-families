@@ -186,7 +186,7 @@ export function ChatList() {
 }
 
 export function ChatAvatar({ people, size = 52 }: { people: Person[]; size?: number }) {
-  const [a, b, c] = people;
+  const [a, b, c, d] = people;
   const k = size / 52;
   if (!a) return <span style={{ width: size, height: size, flexShrink: 0 }} />;
   if (!b) return <Avatar person={a} size={size} />;
@@ -199,7 +199,14 @@ export function ChatAvatar({ people, size = 52 }: { people: Person[]; size?: num
   };
   return (
     <span style={{ width: size, height: size, borderRadius: size / 2, background: '#26252a', position: 'relative', flexShrink: 0, display: 'block' }}>
-      {c ? (
+      {d ? (
+        <>
+          {mono(a, 20, { left: 6, top: 6 })}
+          {mono(b, 18, { right: 6, top: 8 })}
+          {mono(c, 17, { left: 8, bottom: 6 })}
+          {mono(d, 19, { right: 7, bottom: 7 })}
+        </>
+      ) : c ? (
         <>
           {mono(a, 24, { left: 6, top: 7 })}
           {mono(b, 18, { right: 6, top: 12 })}
