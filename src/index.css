@@ -115,3 +115,7 @@ button.chip { border: none; cursor: pointer; font: inherit; font-size: 13px; pad
 @keyframes slideR { from { transform: translateX(-28px); opacity: .3; } to { transform: none; opacity: 1; } }
 .slide-l { animation: slideL .22s ease-out; }
 .slide-r { animation: slideR .22s ease-out; }
+
+/* Inside a chat the conversation runs edge to edge, behind the clock and the message box, like Messages. */
+body.edge::before { display: none; }
+.glass { background: rgba(38, 38, 42, 0.72) !important; -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%); }

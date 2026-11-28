@@ -92,6 +92,10 @@ export default function Thread() {
   // Stay at the newest message, including while photos and reel previews load in and grow the list,
   // unless you've scrolled up to read something.
   const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    document.body.classList.add('edge');
+    return () => document.body.classList.remove('edge');
+  }, []);
   const stick = useRef(true);
   useEffect(() => {
     stick.current = true;
@@ -152,20 +156,20 @@ export default function Thread() {
   const liked = myLinks.filter((m) => Object.values(m.reactions ?? {}).includes('good')).length;
 
   return (
-    <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', height: 'calc(100dvh - var(--top))' }}>
+    <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', height: '100dvh', marginTop: 'calc(-1 * var(--top))', overflow: 'hidden' }}>
       {/* Floating header, Messages-style: the conversation scrolls up underneath it. */}
-      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 6, padding: '6px 12px 18px', display: 'flex', alignItems: 'flex-start', gap: 10, background: 'linear-gradient(var(--bg) 62%, rgba(0,0,0,0))', pointerEvents: 'none' }}>
-        <button className="icon-btn" aria-label="Back to chats" style={{ pointerEvents: 'auto', marginTop: 8 }} onClick={() => nav('/')}><Icon name="back" size={18} stroke={2.5} /></button>
+      <div style={{ position: 'absolute', top: 0, left: 0, right: 0, zIndex: 6, padding: 'calc(var(--top) + 2px) 12px 22px', display: 'flex', alignItems: 'flex-start', gap: 10, background: 'linear-gradient(rgba(0,0,0,0.92) 55%, rgba(0,0,0,0))', pointerEvents: 'none' }}>
+        <button className="icon-btn glass" aria-label="Back to chats" style={{ pointerEvents: 'auto', marginTop: 8 }} onClick={() => nav('/')}><Icon name="back" size={18} stroke={2.5} /></button>
         <button className="col grow" onClick={() => setJobs(true)} style={{ pointerEvents: 'auto', gap: 4, minWidth: 0, background: 'none', border: 'none', padding: 0, alignItems: 'center', color: 'var(--text)' }}>
           <ChatAvatar people={chat.memberIds.filter((id) => id !== s.me.id).map(s.person)} size={46} />
-          <span style={{ background: '#1f1f23', borderRadius: 999, padding: '4px 12px', fontSize: 14, fontWeight: 600, maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+          <span className="glass" style={{ borderRadius: 999, padding: '4px 12px', fontSize: 14, fontWeight: 600, maxWidth: '100%', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
             {title} <span style={{ color: '#8e8e96', fontWeight: 400 }}>›</span>
           </span>
           {subtitle && <span style={{ fontSize: 11, color: '#8e8e96' }}>{subtitle}</span>}
         </button>
-        <button className="icon-btn" aria-label="Where's everyone" style={{ pointerEvents: 'auto', marginTop: 8 }} onClick={() => setPeople(true)}><Icon name="people" size={20} /></button>
+        <button className="icon-btn glass" aria-label="Where's everyone" style={{ pointerEvents: 'auto', marginTop: 8 }} onClick={() => setPeople(true)}><Icon name="people" size={20} /></button>
       </div>
-      <div ref={listRef} style={{ flex: 1, overflowY: 'auto', padding: '128px 12px 6px', display: 'flex', flexDirection: 'column', gap: 8, overscrollBehavior: 'contain' }}>
+      <div ref={listRef} style={{ flex: 1, overflowY: 'auto', padding: 'calc(var(--top) + 128px) 12px calc(var(--composer-h, 72px) + 8px)', display: 'flex', flexDirection: 'column', gap: 8, overscrollBehavior: 'contain' }}>
         <div style={{ flex: '1 0 auto' }} />
       {chat.kind === 'fun' && myLinks.length > 0 && (
         <div style={{ padding: '8px 14px', fontSize: 13, color: 'var(--text-2)', background: '#16161b', borderRadius: 12, alignSelf: 'center' }}>
@@ -652,6 +656,17 @@ function TokenOptions({ kind, onPick }: { kind: keyof Tokens; onPick: (v: string
 }
 
 function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
+  // The conversation scrolls behind this box, so tell the list how much room to leave at the bottom.
+  const boxRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const set = () => document.documentElement.style.setProperty('--composer-h', `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const s = useStore();
   const nav = useNavigate();
   const [text, setText] = useState(() => {
@@ -754,7 +769,7 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
   const showChips = false;
 
   return (
-    <div style={{ background: 'var(--bg)', paddingBottom: 'max(8px, env(safe-area-inset-bottom))' }}>
+    <div ref={boxRef} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 6, background: 'linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.35))', paddingBottom: 'max(8px, env(safe-area-inset-bottom))' }}>
       {orderOffer && (
         <OfferBar icon="bag" text={<>Add this to <b>{s.person(openRun.createdBy).name}'s {openRun.stops[0].shop} run</b>?</>} yes="Add as my order" onYes={() => send({ asOrder: true })} onNo={() => send()} />
       )}
@@ -806,15 +821,15 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
       )}
 
       <div className="row" style={{ padding: '8px 12px 10px', gap: 8 }}>
-        <button className="icon-btn" aria-label="More" style={{ width: 40, height: 40 }} onClick={() => setPlus(true)}><Icon name="plus" size={20} stroke={2.4} /></button>
-        <div style={{ flex: 1, minHeight: 40, borderRadius: 20, border: `1px solid ${text ? 'var(--accent)' : 'var(--line)'}`, background: '#16161b', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, padding: '4px 6px 4px 14px' }}>
+        <button className="icon-btn glass" aria-label="More" style={{ width: 40, height: 40 }} onClick={() => setPlus(true)}><Icon name="plus" size={20} stroke={2.4} /></button>
+        <div className="glass" style={{ flex: 1, minHeight: 40, borderRadius: 20, border: `1px solid ${text ? 'var(--imsg-blue)' : 'rgba(255,255,255,0.08)'}`, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 4, padding: '4px 6px 4px 14px' }}>
           <input aria-label="Message" value={text} onChange={(e) => { setText(e.target.value); if (!e.target.value) setPicked(false); }} onKeyDown={(e) => { if (e.key === 'Enter') send(); }} placeholder={`Message ${chat.name ?? ''}`.trim()} style={{ flex: 1, minWidth: 120, border: 'none', background: 'none', fontSize: 16, minHeight: 30, outline: 'none' }} />
           {(['who', 'where', 'when'] as const).map((k) => tokens[k] ? <span key={k} style={{ background: k === 'when' ? 'var(--accent)' : '#26262e', color: k === 'when' ? 'var(--accent-ink)' : 'var(--text)', borderRadius: 8, padding: '1px 6px', fontSize: 13, fontWeight: 700 }}>{tokens[k]}</span> : null)}
         </div>
         {text.trim() ? (
           <button className="icon-btn" aria-label="Send" style={{ width: 40, height: 40, background: 'var(--imsg-blue)', color: '#fff' }} onClick={() => send()}><Icon name="send" size={18} stroke={2.6} /></button>
         ) : (
-          <button className="icon-btn" aria-label="Send a photo" style={{ width: 40, height: 40 }} onClick={() => fileRef.current?.click()}><Icon name="camera" size={20} /></button>
+          <button className="icon-btn glass" aria-label="Send a photo" style={{ width: 40, height: 40 }} onClick={() => fileRef.current?.click()}><Icon name="camera" size={20} /></button>
         )}
         <input ref={fileRef} type="file" accept="image/*" hidden onChange={async (e) => {
           const f = e.target.files?.[0];
