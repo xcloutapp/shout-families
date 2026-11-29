@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { deleteDoc, doc, getDoc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
-import { detect, detectLink, maybeList, phraseKey } from '../intents';
+import { classifyReply, detect, detectLink, maybeList, phraseKey } from '../intents';
 import { DateSheet, WithDates } from './Dates';
 import { BOTTLE_SHOP, SHOPS, SUPERMARKETS } from '../seed';
 import { clock, timeLeft, useStore } from '../store';
@@ -270,7 +270,19 @@ function Bubble({ m, prev, next, cid, onHold, toast, latestList, latestCard, cha
           {card && latestCard && finished && !open && <DoneCaption c={card} />}
           {m.eventId && <span style={{ fontSize: 12, color: '#8e8e96', display: 'flex', alignItems: 'center', gap: 4, padding: '0 6px' }}><span style={{ color: '#34c759', display: 'flex' }}><Icon name="calendar" size={12} /></span>On the calendar</span>}
           {m.listShop && <ListInline shop={m.listShop} latest={!!latestList} />}
-          {m.note && !m.note.startsWith('Added to the calendar') && <span style={{ fontSize: 12, color: '#8e8e96', padding: '0 6px' }}>{m.note}</span>}
+          {m.note && !m.note.startsWith('Added to the calendar') && (
+            <span style={{ fontSize: 12, color: '#8e8e96', padding: '0 6px' }}>
+              {m.note}
+              {m.undo && m.authorId === s.me.id && (
+                <> · <button style={{ background: 'none', border: 0, padding: 0, color: 'var(--imsg-blue)', fontSize: 12 }} onClick={async () => {
+                  const u = m.undo!;
+                  if (u.kind === 'order') s.removeOrder(u.cardId, u.orderId);
+                  else await s.removeListItems(u.shop, u.itemIds);
+                  await s.updateMessage(cid, m.id, { undo: null, note: 'Not added' });
+                }}>Undo</button></>
+              )}
+            </span>
+          )}
           {mine && card && Date.now() - m.createdAt < 10 * 60000 && card.status === 'open' && (
             <button className="btn quiet" style={{ minHeight: 22, padding: '0 6px', fontSize: 11, color: '#6f6f77' }} onClick={undo}>Not a {card.kind === 'job' ? ((card as JobCard).lift ? 'lift' : 'job') : card.kind}? Undo</button>
           )}
@@ -697,10 +709,16 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
     ? openRun.stops.flatMap((x) => [x.shop, s.takeaways.find((p) => p.name.toLowerCase() === x.shop.toLowerCase())?.cuisine ?? ''].filter(Boolean))
     : [];
   const intent = text.trim() ? detect(text, s.members, { runOpen: !!openRun, places: s.takeaways, runCovers }) : null;
-  const orderOffer = openRun && openRun.createdBy !== s.me.id && text.trim() && !intent && !detectLink(text) && !/\?$/.test(text.trim()) && text.trim().length > 2;
-  // Looks like a shopping list but we're not sure: offer it rather than guess.
-  const listGuess = !orderOffer && chat.kind !== 'fun' && text.trim() && intent?.kind !== 'list' ? maybeList(text, s.members) : null;
-  const stopOffer = openRun && intent?.kind === 'stop' && openRun.createdBy !== s.me.id;
+  // The sender does no extra work: replies to someone's run go straight on it, lists go straight on the list.
+  // We only show a quiet hint of where it's going; Undo under the sent message fixes a wrong guess.
+  const theirRun = openRun && openRun.createdBy !== s.me.id ? openRun : null;
+  const reply = theirRun && text.trim() && !intent && !detectLink(text) ? classifyReply(text) : null;
+  const listGuess = !reply && chat.kind !== 'fun' && text.trim() && intent?.kind !== 'list' ? maybeList(text, s.members) : null;
+  const hint = !text.trim() ? null
+    : reply?.kind === 'order' ? `Goes on ${s.person(theirRun!.createdBy).name}'s ${theirRun!.stops[0].shop} run`
+    : intent?.kind === 'stop' && theirRun ? `Asks ${s.person(theirRun.createdBy).name} to add a ${intent.shop} stop`
+    : intent?.kind === 'list' || listGuess ? `Goes on the ${((intent?.kind === 'list' ? intent.shop : listGuess!.shop) === 'Groceries') ? 'shopping' : (intent?.kind === 'list' ? intent.shop : listGuess!.shop)} list`
+    : null;
   const under18 = chat.memberIds.some((id) => !s.person(id).adult);
 
   const reset = () => {
@@ -710,7 +728,7 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
     setAdding(null);
   };
 
-  const send = async (opts?: { asOrder?: boolean; asStop?: boolean; asList?: boolean }) => {
+  const send = async () => {
     const t = text.trim();
     if (!t && !tokens.when && !tokens.where) return;
     const link = detectLink(t);
@@ -722,26 +740,33 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
       if (target !== cid) toast('Sent to the Fun chat');
       return;
     }
-    if (opts?.asOrder && openRun) {
-      s.addOrder(openRun.id, openRun.stops[0].shop, t);
-      await s.sendMessage(cid, { text: t, note: `Added to ${s.person(openRun.createdBy).name}'s ${openRun.stops[0].shop} run` });
-      return;
+    if (reply && theirRun) {
+      if (reply.kind === 'order') {
+        const orderId = s.addOrder(theirRun.id, theirRun.stops[0].shop, reply.item);
+        await s.sendMessage(cid, { text: t, note: `On the ${theirRun.stops[0].shop} list`, undo: { kind: 'order', cardId: theirRun.id, orderId } });
+        return;
+      }
+      if (reply.kind === 'notMe') {
+        s.notMe(theirRun.id);
+        await s.sendMessage(cid, { text: t });
+        return;
+      }
     }
-    if (opts?.asStop && openRun && intent?.kind === 'stop') {
-      s.askStop(openRun.id, intent.shop);
-      await s.sendMessage(cid, { text: t, note: `Asked ${s.person(openRun.createdBy).name} to add a ${intent.shop} stop` });
+    if (theirRun && intent?.kind === 'stop') {
+      s.askStop(theirRun.id, intent.shop);
+      await s.sendMessage(cid, { text: t, note: `Asked ${s.person(theirRun.createdBy).name} to add a ${intent.shop} stop` });
       return;
     }
 
-    const listIntent = intent?.kind === 'list' ? intent : opts?.asList && listGuess ? { kind: 'list' as const, ...listGuess } : null;
+    const listIntent = intent?.kind === 'list' ? intent : listGuess ? { kind: 'list' as const, ...listGuess } : null;
     if (listIntent) {
       const intent = listIntent;
-      const where = await s.addToList(intent.shop, intent.items);
+      const res = await s.addToList(intent.shop, intent.items);
       const label = intent.shop === 'Groceries' ? 'shopping list' : `${intent.shop} list`;
-      if (where === 'run') {
-        await s.sendMessage(cid, { text: t, note: `Added to the ${intent.shop === 'Groceries' ? '' : `${intent.shop} `}run that's on now` });
+      if (res.where === 'run' && res.runId) {
+        await s.sendMessage(cid, { text: t, note: `Added to the run that's on now`, undo: res.ids.length === 1 ? { kind: 'order', cardId: res.runId, orderId: res.ids[0] } : null });
       } else {
-        await s.sendMessage(cid, { text: t, listShop: intent.shop, note: `Added to the ${label}: ${intent.items.join(', ')}` });
+        await s.sendMessage(cid, { text: t, listShop: intent.shop, note: `On the ${label}`, undo: { kind: 'list', shop: intent.shop, itemIds: res.ids } });
       }
       return;
     }
@@ -774,14 +799,8 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
 
   return (
     <div ref={boxRef} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 6, background: 'linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.35))', paddingBottom: 'max(8px, env(safe-area-inset-bottom))' }}>
-      {orderOffer && (
-        <OfferBar icon="bag" text={<>Add this to <b>{s.person(openRun.createdBy).name}'s {openRun.stops[0].shop} run</b>?</>} yes="Add as my order" onYes={() => send({ asOrder: true })} onNo={() => send()} />
-      )}
-      {listGuess && (
-        <OfferBar icon="bag" text={<>Add <b>{listGuess.items.join(', ')}</b> to the {listGuess.shop === 'Groceries' ? 'shopping' : listGuess.shop} list?</>} yes="Add to list" onYes={() => send({ asList: true })} onNo={() => send()} />
-      )}
-      {stopOffer && intent?.kind === 'stop' && (
-        <OfferBar icon="pin" text={<>Ask {s.person(openRun!.createdBy).name} to add a <b>{intent.shop}</b> stop?</>} yes="Ask" onYes={() => send({ asStop: true })} onNo={() => send()} />
+      {hint && (
+        <div style={{ padding: '6px 18px 0', fontSize: 12, color: '#8e8e96' }}>{hint}</div>
       )}
       {openRun && openRun.createdBy !== s.me.id && !text && (s.state.usuals[s.me.id]?.[openRun.stops[0].shop]?.length ?? 0) > 0 && !openRun.orders.some((o) => o.personId === s.me.id) && (
         <div className="row" style={{ padding: '8px 12px 0', gap: 6, overflowX: 'auto' }}>
@@ -877,18 +896,4 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
   );
 }
 
-function OfferBar({ icon, text, yes, onYes, onNo }: { icon: string; text: React.ReactNode; yes: string; onYes: () => void; onNo: () => void }) {
-  return (
-    <div className="col" style={{ padding: '10px 12px 0', gap: 8 }}>
-      <div className="row" style={{ gap: 10 }}>
-        <span style={{ width: 30, height: 30, borderRadius: 10, background: '#2a1a12', color: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon name={icon} size={17} /></span>
-        <span style={{ fontSize: 14 }}>{text}</span>
-      </div>
-      <div className="row" style={{ gap: 8 }}>
-        <button className="btn primary grow" style={{ minHeight: 40, fontSize: 14 }} onClick={onYes}>{yes}</button>
-        <button className="btn ghost" style={{ minHeight: 40, fontSize: 14 }} onClick={onNo}>Just send</button>
-      </div>
-    </div>
-  );
-}
 

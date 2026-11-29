@@ -171,6 +171,8 @@ export interface Message {
   dismissed?: boolean;
   /** This message added to a shopping list (shows the list). */
   listShop?: string;
+  /** Shout acted on this message by itself; the sender can undo it. */
+  undo?: { kind: 'order'; cardId: string; orderId: string } | { kind: 'list'; shop: string; itemIds: string[] } | null;
   /** Only notify these people (e.g. "Ordered" goes to the people who ordered). */
   notifyOnly?: PersonId[];
 }

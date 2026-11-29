@@ -212,3 +212,25 @@ export function maybeList(text: string, people: { name: string }[] = []): { shop
   }
   return null;
 }
+
+/** A reply while someone's run is open: is it an order, a "no thanks", or just chat?
+ *  Orders go straight on the run (the sender does nothing extra; Undo fixes mistakes). */
+export function classifyReply(text: string): { kind: 'order'; item: string } | { kind: 'notMe' } | { kind: 'chat' } {
+  const t = text.trim();
+  if (!t || t.length > 120 || /https?:\/\//i.test(t)) return { kind: 'chat' };
+  if (/^(no thanks|no thank you|no ta|nah|nope|nothing( for me)?|i'?m (good|right|fine|ok|okay|all good)|not me|all good|i'?m alright|pass)\b/i.test(t)) return { kind: 'notMe' };
+  if (/^(ok|okay|k|kk|thanks|thank you|ty|ta|cheers|lol|haha+|yep|yes|yeah|sure|cool|nice|love you|good|great|👍|❤️|😂)[.!]*$/i.test(t)) return { kind: 'chat' };
+  if (/^(when|what time|where|how long|who|why|are you|did you|have you|is it|what'?s)\b/i.test(t)) return { kind: 'chat' };
+  const item = t
+    .replace(/^(?:(?:hey|yes|yep|yeah|oh|ooh|please|pls)[,!\s]+)+/i, '')
+    .replace(/^(?:can|could|would)\s+(?:you|u|someone)\s+(?:please\s+)?(?:get|grab|buy|pick up|bring)\s+(?:me|us)?\s*/i, '')
+    .replace(/^(?:can|could)\s+i\s+(?:please\s+)?(?:get|have)\s+/i, '')
+    .replace(/^(?:i'?ll have|i'?d like|i want|get me|grab me|for me)\s+/i, '')
+    .replace(/^(?:please|pls)\s+/i, '')
+    .replace(/[\s,]*(?:please|pls|thanks|thank you|ta|thx)[.!?]*$/i, '')
+    .replace(/\?$/, '')
+    .replace(/^(?:some|a|an)\s+/i, '')
+    .trim();
+  if (item.length < 2) return { kind: 'chat' };
+  return { kind: 'order', item: item.charAt(0).toUpperCase() + item.slice(1) };
+}

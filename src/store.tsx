@@ -428,23 +428,35 @@ export function useStore() {
       ),
     ],
     /** Add items to a shop's list, or straight into an open run there. Returns where they went. */
-    async addToList(shop: string, items: string[]): Promise<'run' | 'list'> {
+    async addToList(shop: string, items: string[]): Promise<{ where: 'run' | 'list'; ids: string[]; runId?: string }> {
       const run = sess.cards.find(
         (c): c is RunCard => c.kind === 'run' && !c.locked && c.status !== 'done' && c.stops.some((x) => x.approved && (x.shop === shop || (shop === GENERAL_LIST && SUPERMARKETS.includes(x.shop)))),
       );
       if (run) {
         const stop = run.stops.find((x) => x.approved && (x.shop === shop || SUPERMARKETS.includes(x.shop)))!.shop;
-        updateCard<RunCard>(run.id, (c) => ({ ...c, orders: [...c.orders, ...items.map((text) => ({ id: uid(), personId: meId, stop, text, ticked: false, at: Date.now() }))] }));
-        return 'run';
+        const fresh = items.map((text) => ({ id: uid(), personId: meId, stop, text, ticked: false, at: Date.now() }));
+        updateCard<RunCard>(run.id, (c) => ({ ...c, orders: [...c.orders, ...fresh] }));
+        return { where: 'run', ids: fresh.map((o) => o.id), runId: run.id };
       }
+      const ids: string[] = [];
       const ref = doc(db, 'groups', gid, 'lists', shop);
       await runTransaction(db, async (tx) => {
         const cur = await tx.get(ref);
         const have = cur.exists() ? ((cur.data() as ShopList).items ?? []) : [];
         const fresh = items.filter((t) => !have.some((h) => h.text.toLowerCase() === t.toLowerCase()));
-        tx.set(ref, { shop, items: [...have, ...fresh.map((text) => ({ id: uid(), text, by: meId, at: Date.now() }))] });
+        const added = fresh.map((text) => ({ id: uid(), text, by: meId, at: Date.now() }));
+        ids.splice(0, ids.length, ...added.map((a) => a.id));
+        tx.set(ref, { shop, items: [...have, ...added] });
       });
-      return 'list';
+      return { where: 'list', ids };
+    },
+    removeListItems(shop: string, itemIds: string[]) {
+      const ref = doc(db, 'groups', gid, 'lists', shop);
+      return runTransaction(db, async (tx) => {
+        const cur = await tx.get(ref);
+        if (!cur.exists()) return;
+        tx.update(ref, { items: ((cur.data() as ShopList).items ?? []).filter((i) => !itemIds.includes(i.id)) });
+      });
     },
     removeListItem(shop: string, itemId: string) {
       const ref = doc(db, 'groups', gid, 'lists', shop);
@@ -497,12 +509,14 @@ export function useStore() {
         return placeId ? { ...rest, placeId } : rest;
       });
     },
-    addOrder(cardId: string, stop: string, text: string, note?: string) {
+    addOrder(cardId: string, stop: string, text: string, note?: string): string {
+      const id = uid();
       updateCard<RunCard>(cardId, (c) => ({
         ...c,
         notMe: c.notMe.filter((p) => p !== meId),
-        orders: [...c.orders, { id: uid(), personId: meId, stop, text, note, ticked: false, at: Date.now() }],
+        orders: [...c.orders, { id, personId: meId, stop, text, note, ticked: false, at: Date.now() }],
       }));
+      return id;
     },
     markCalled(cardId: string) {
       updateCard<RunCard>(cardId, (c) => ({ ...c, calledAt: Date.now() }));
