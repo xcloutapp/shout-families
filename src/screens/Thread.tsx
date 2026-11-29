@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { deleteDoc, doc, getDoc, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../firebase';
-import { detect, detectLink, phraseKey } from '../intents';
+import { detect, detectLink, maybeList, phraseKey } from '../intents';
 import { DateSheet, WithDates } from './Dates';
 import { BOTTLE_SHOP, SHOPS, SUPERMARKETS } from '../seed';
 import { clock, timeLeft, useStore } from '../store';
@@ -180,7 +180,7 @@ export default function Thread() {
         {msgs.length === 0 && (
           <div className="card flat" style={{ alignItems: 'center', textAlign: 'center', margin: '20px 0' }}>
             <b>{chat.kind === 'fun' ? 'Share reels, TikToks and photos here' : 'Say something to get started'}</b>
-            <span className="muted">{chat.kind === 'fun' ? 'Everyone can tap Actually good or Not for me.' : 'Try a suggestion below, like "Getting dinner, what does everyone want?"'}</span>
+            <span className="muted">{chat.kind === 'fun' ? 'Everyone can tap Actually good or Not for me.' : 'Tap + for quick messages, like "Getting dinner, what does everyone want?"'}</span>
           </div>
         )}
         {msgs.map((m, i) => (
@@ -698,6 +698,8 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
     : [];
   const intent = text.trim() ? detect(text, s.members, { runOpen: !!openRun, places: s.takeaways, runCovers }) : null;
   const orderOffer = openRun && openRun.createdBy !== s.me.id && text.trim() && !intent && !detectLink(text) && !/\?$/.test(text.trim()) && text.trim().length > 2;
+  // Looks like a shopping list but we're not sure: offer it rather than guess.
+  const listGuess = !orderOffer && chat.kind !== 'fun' && text.trim() && intent?.kind !== 'list' ? maybeList(text, s.members) : null;
   const stopOffer = openRun && intent?.kind === 'stop' && openRun.createdBy !== s.me.id;
   const under18 = chat.memberIds.some((id) => !s.person(id).adult);
 
@@ -708,7 +710,7 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
     setAdding(null);
   };
 
-  const send = async (opts?: { asOrder?: boolean; asStop?: boolean }) => {
+  const send = async (opts?: { asOrder?: boolean; asStop?: boolean; asList?: boolean }) => {
     const t = text.trim();
     if (!t && !tokens.when && !tokens.where) return;
     const link = detectLink(t);
@@ -731,7 +733,9 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
       return;
     }
 
-    if (intent?.kind === 'list') {
+    const listIntent = intent?.kind === 'list' ? intent : opts?.asList && listGuess ? { kind: 'list' as const, ...listGuess } : null;
+    if (listIntent) {
+      const intent = listIntent;
       const where = await s.addToList(intent.shop, intent.items);
       const label = intent.shop === 'Groceries' ? 'shopping list' : `${intent.shop} list`;
       if (where === 'run') {
@@ -772,6 +776,9 @@ function Composer({ chat, toast }: { chat: Chat; toast: (s: string) => void }) {
     <div ref={boxRef} style={{ position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 6, background: 'linear-gradient(rgba(0,0,0,0), rgba(0,0,0,0.35))', paddingBottom: 'max(8px, env(safe-area-inset-bottom))' }}>
       {orderOffer && (
         <OfferBar icon="bag" text={<>Add this to <b>{s.person(openRun.createdBy).name}'s {openRun.stops[0].shop} run</b>?</>} yes="Add as my order" onYes={() => send({ asOrder: true })} onNo={() => send()} />
+      )}
+      {listGuess && (
+        <OfferBar icon="bag" text={<>Add <b>{listGuess.items.join(', ')}</b> to the {listGuess.shop === 'Groceries' ? 'shopping' : listGuess.shop} list?</>} yes="Add to list" onYes={() => send({ asList: true })} onNo={() => send()} />
       )}
       {stopOffer && intent?.kind === 'stop' && (
         <OfferBar icon="pin" text={<>Ask {s.person(openRun!.createdBy).name} to add a <b>{intent.shop}</b> stop?</>} yes="Ask" onYes={() => send({ asStop: true })} onNo={() => send()} />

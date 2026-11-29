@@ -185,3 +185,30 @@ export function detectLink(text: string): { url: string; platform: 'instagram' |
 
 /** Normalise a sent message so repeats ("Bins out!", "bins out") count as the same phrase. */
 export const phraseKey = (t: string) => t.toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+
+/** Probably a shopping list but not certain ("can someone grab milk and bread", "milk, bread, eggs").
+ *  Shout offers "Add to the shopping list?" instead of adding it automatically. */
+export function maybeList(text: string, people: { name: string }[] = []): { shop: string; items: string[] } | null {
+  const t = text.trim();
+  if (!t || t.length > 140 || /https?:\/\//i.test(t)) return null;
+  if (detectList(t)) return null;
+  const names = people.map((p) => p.name.toLowerCase());
+  const mentionsPerson = (x: string) => names.some((n) => n && new RegExp(`\\b${n}\\b`, 'i').test(x)) || /\b(me|us|him|her|them|the kids?|the boys?)\b/i.test(x);
+  const at = findShopAt(t);
+  const shop = at && SUPERMARKET_NAMES.includes(at.shop) ? at.shop : 'Groceries';
+  const clean = (x: string) => x.replace(/\s+(?:from|at|on the way home|on your way home|on the way back|when you'?re out|if you can|please|pls|thanks)\b.*$/i, '');
+  // "Can someone grab milk and bread", "could you get bananas from Coles", "pick up bread on the way home"
+  let m = t.match(/^(?:hey[, ]+)?(?:can|could|would)\s+(?:someone|anyone|somebody|you|u)\s+(?:please\s+)?(?:get|grab|buy|pick up|bring home)\s+(?:some\s+|more\s+)?(.+?)\??$/i)
+    ?? t.match(/^(?:please\s+)?(?:get|grab|buy|pick up)\s+(?:some\s+|more\s+)?(.+?)\s+(?:on the way home|on your way home|from (?:coles|woolies|woolworths|iga|aldi)|at the shops?)\b.*$/i);
+  if (m && !mentionsPerson(m[1])) {
+    const items = splitItems(clean(m[1]));
+    if (items.length && items.length <= 10) return { shop, items };
+  }
+  // A bare list: "milk, bread, eggs" or "milk and bread" (short words, no sentence)
+  if (/,|\band\b/i.test(t) && !/[?!]$/.test(t) && !mentionsPerson(t)) {
+    const items = splitItems(t);
+    const short = items.every((x) => x.split(/\s+/).length <= 3 && !/\b(i|i'm|im|you|we|is|are|was|be|have|going|want|will|can|the)\b/i.test(x));
+    if (items.length >= 2 && items.length <= 12 && short) return { shop, items };
+  }
+  return null;
+}
